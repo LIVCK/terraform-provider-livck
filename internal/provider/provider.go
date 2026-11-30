@@ -110,5 +110,6 @@ func (p *livckProvider) DataSources(_ context.Context) []func() datasource.DataS
 		NewProbesDataSource,
 		NewCheckTypesDataSource,
 		NewStatuspageDataSource,
+		NewSecurityPolicyDataSource,
 	}
 }

@@ -75,6 +75,7 @@ else if you are not on LIVCK Cloud.
 | `livck_probes` | monitoring locations and their codes |
 | `livck_check_types` | field and condition catalog per check type |
 | `livck_statuspage` | look up a page by id |
+| `livck_security_policy` | the organization's sign-in requirement, for compliance checks |
 
 Every resource supports `terraform import`. Reference docs are in
 [`docs/`](./docs) and on the Terraform Registry.
