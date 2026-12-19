@@ -11,11 +11,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/mapplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/livck/terraform-provider-livck/internal/client"
 )
@@ -28,6 +27,7 @@ var (
 	_ resource.Resource                = (*organizationLocationsResource)(nil)
 	_ resource.ResourceWithConfigure   = (*organizationLocationsResource)(nil)
 	_ resource.ResourceWithImportState = (*organizationLocationsResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*organizationLocationsResource)(nil)
 )
 
 type organizationLocationsResource struct {
@@ -78,8 +78,7 @@ func (r *organizationLocationsResource) Schema(_ context.Context, _ resource.Sch
 					"the third vote while services are measured at exactly two locations. Reserves " +
 					"are not billed; as many as your plan has locations. Omitted, the reserves stay " +
 					"as they are (for example as chosen in the console); `[]` removes them.",
-				Validators:    []validator.List{listvalidator.UniqueValues(), listvalidator.ValueStringsAre(codes...)},
-				PlanModifiers: []planmodifier.List{listplanmodifier.UseStateForUnknown()},
+				Validators: []validator.List{listvalidator.UniqueValues(), listvalidator.ValueStringsAre(codes...)},
 			},
 			"default_probe_roles": schema.MapAttribute{
 				ElementType: types.StringType,
@@ -93,7 +92,6 @@ func (r *organizationLocationsResource) Schema(_ context.Context, _ resource.Sch
 				Validators: []validator.Map{
 					mapvalidator.ValueStringsAre(stringvalidator.OneOf("full", "reachability")),
 				},
-				PlanModifiers: []planmodifier.Map{mapplanmodifier.UseStateForUnknown()},
 			},
 		},
 	}
@@ -103,33 +101,47 @@ func (r *organizationLocationsResource) Configure(_ context.Context, req resourc
 	r.client = clientFromProviderData(req.ProviderData, &resp.Diagnostics)
 }
 
-func (r *organizationLocationsResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	var plan organizationLocationsModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	if resp.Diagnostics.HasError() {
+// ModifyPlan keeps omitted reserves and roles stable when the chosen locations
+// stay the same. Otherwise the API may prune both, so leave them unknown.
+func (r *organizationLocationsResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
 		return
 	}
 
-	r.write(ctx, &plan, &resp.Diagnostics, &resp.State)
+	var config, plan, state organizationLocationsModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() || !plan.DefaultProbes.Equal(state.DefaultProbes) {
+		return
+	}
+
+	if config.DefaultReserveProbes.IsNull() {
+		plan.DefaultReserveProbes = state.DefaultReserveProbes
+	}
+	if config.DefaultProbeRoles.IsNull() {
+		plan.DefaultProbeRoles = state.DefaultProbeRoles
+	}
+	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
+}
+
+func (r *organizationLocationsResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	r.write(ctx, req.Config, req.Plan, &resp.Diagnostics, &resp.State)
 }
 
 func (r *organizationLocationsResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan organizationLocationsModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	if resp.Diagnostics.HasError() {
+	r.write(ctx, req.Config, req.Plan, &resp.Diagnostics, &resp.State)
+}
+
+func (r *organizationLocationsResource) write(ctx context.Context, config tfsdk.Config, plan tfsdk.Plan, diags *diag.Diagnostics, state *tfsdk.State) {
+	var configured, planned organizationLocationsModel
+	diags.Append(config.Get(ctx, &configured)...)
+	diags.Append(plan.Get(ctx, &planned)...)
+	if diags.HasError() {
 		return
 	}
 
-	r.write(ctx, &plan, &resp.Diagnostics, &resp.State)
-}
-
-// stateSetter is the part of tfsdk.State that write needs.
-type stateSetter interface {
-	Set(ctx context.Context, val any) diag.Diagnostics
-}
-
-func (r *organizationLocationsResource) write(ctx context.Context, plan *organizationLocationsModel, diags *diag.Diagnostics, state stateSetter) {
-	in, d := organizationLocationsInputFromModel(ctx, plan)
+	in, d := organizationLocationsInputFromModel(ctx, &configured, &planned)
 	diags.Append(d...)
 	if diags.HasError() {
 		return
@@ -141,7 +153,7 @@ func (r *organizationLocationsResource) write(ctx context.Context, plan *organiz
 		return
 	}
 
-	m, d := organizationLocationsModelFromAPI(ctx, saved, plan)
+	m, d := organizationLocationsModelFromAPI(ctx, saved, &planned)
 	diags.Append(d...)
 	diags.Append(state.Set(ctx, m)...)
 }
@@ -173,24 +185,23 @@ func (r *organizationLocationsResource) ImportState(ctx context.Context, _ resou
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), organizationLocationsID)...)
 }
 
-// organizationLocationsInputFromModel sends the chosen locations always, and
-// reserves and roles only when they are known: an omitted Optional+Computed
-// attribute is unknown on the first apply and keeps what is stored.
-func organizationLocationsInputFromModel(ctx context.Context, m *organizationLocationsModel) (client.OrganizationLocationsInput, diag.Diagnostics) {
+// Only configuration tells us which keys to send. The plan can contain
+// known values copied from state even when the user omitted them.
+func organizationLocationsInputFromModel(ctx context.Context, config, plan *organizationLocationsModel) (client.OrganizationLocationsInput, diag.Diagnostics) {
 	var diags diag.Diagnostics
 
 	in := client.OrganizationLocationsInput{DefaultProbes: []string{}}
-	diags.Append(m.DefaultProbes.ElementsAs(ctx, &in.DefaultProbes, false)...)
+	diags.Append(plan.DefaultProbes.ElementsAs(ctx, &in.DefaultProbes, false)...)
 
-	if !m.DefaultReserveProbes.IsNull() && !m.DefaultReserveProbes.IsUnknown() {
+	if !config.DefaultReserveProbes.IsNull() {
 		reserves := []string{}
-		diags.Append(m.DefaultReserveProbes.ElementsAs(ctx, &reserves, false)...)
+		diags.Append(plan.DefaultReserveProbes.ElementsAs(ctx, &reserves, false)...)
 		in.DefaultReserveProbes = &reserves
 	}
 
-	if !m.DefaultProbeRoles.IsNull() && !m.DefaultProbeRoles.IsUnknown() {
+	if !config.DefaultProbeRoles.IsNull() {
 		roles := map[string]string{}
-		diags.Append(m.DefaultProbeRoles.ElementsAs(ctx, &roles, false)...)
+		diags.Append(plan.DefaultProbeRoles.ElementsAs(ctx, &roles, false)...)
 		in.DefaultProbeRoles = &roles
 	}
 
