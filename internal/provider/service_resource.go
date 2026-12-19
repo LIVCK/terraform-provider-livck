@@ -45,6 +45,7 @@ type settingsModel struct {
 	TimeoutSeconds  types.Int64          `tfsdk:"timeout_seconds"`
 	Retries         types.Int64          `tfsdk:"retries"`
 	AssignedProbes  types.Set            `tfsdk:"assigned_probes"`
+	ReserveProbes   types.List           `tfsdk:"reserve_probes"`
 	ProbeRoles      types.Map            `tfsdk:"probe_roles"`
 	Config          jsontypes.Normalized `tfsdk:"config"`
 }
@@ -133,7 +134,19 @@ func (r *serviceResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 					"assigned_probes": schema.SetAttribute{
 						ElementType:         types.StringType,
 						Optional:            true,
-						MarkdownDescription: "Probe location codes (see the `livck_probes` data source). Omitted, the organization's default locations apply.",
+						MarkdownDescription: "Probe location codes (see the `livck_probes` data source). Omitted, the organization's default locations apply, and so do its reserves: removing the attribute clears own locations, including ones set in the console.",
+					},
+					// Optional-only like probe_roles: a service that inherits reads back
+					// null, one with own locations and no reserves reads back [] and is
+					// kept null when the attribute is omitted.
+					"reserve_probes": schema.ListAttribute{
+						ElementType: types.StringType,
+						Optional:    true,
+						MarkdownDescription: "Reserve locations in rank order, only together with own " +
+							"`assigned_probes` and never one of them. A reserve measures only while a " +
+							"chosen location is suspended, and as the third vote of a service measured " +
+							"at exactly two locations; it is not billed. As many as your plan has " +
+							"locations. Omitted, the service has no reserves of its own.",
 					},
 					// Optional-only (no Computed): the API echoes back the raw
 					// per-service override, so a service that merely inherits
@@ -317,10 +330,26 @@ func settingsInputFromModel(ctx context.Context, m *settingsModel) (*client.Serv
 	if !m.Retries.IsNull() && !m.Retries.IsUnknown() {
 		in.Retries = m.Retries.ValueInt64Pointer()
 	}
-	if !m.AssignedProbes.IsNull() && !m.AssignedProbes.IsUnknown() {
+	// Omitted means the organization's locations apply, so own locations declared before
+	// (or set in the console) are cleared with null. Unknown waits for the next apply.
+	switch {
+	case m.AssignedProbes.IsUnknown():
+	case m.AssignedProbes.IsNull():
+		in.AssignedProbes = client.NullableList(nil)
+	default:
 		probes := []string{}
 		diags.Append(m.AssignedProbes.ElementsAs(ctx, &probes, false)...)
-		in.AssignedProbes = &probes
+		in.AssignedProbes = client.NullableList(&probes)
+	}
+	// Reserves follow the same rule: omitted is none.
+	switch {
+	case m.ReserveProbes.IsUnknown():
+	case m.ReserveProbes.IsNull():
+		in.ReserveProbes = client.NullableList(nil)
+	default:
+		reserves := []string{}
+		diags.Append(m.ReserveProbes.ElementsAs(ctx, &reserves, false)...)
+		in.ReserveProbes = client.NullableList(&reserves)
 	}
 	switch {
 	case m.ProbeRoles.IsUnknown():
@@ -395,6 +424,21 @@ func serviceModelFromAPI(ctx context.Context, remote *client.Service, prior *ser
 		set, d := types.SetValueFrom(ctx, types.StringType, remote.Settings.AssignedProbes)
 		diags.Append(d...)
 		s.AssignedProbes = set
+	}
+
+	priorReserves := prior.Settings.ReserveProbes
+	switch {
+	case len(remote.Settings.ReserveProbes) > 0:
+		list, d := types.ListValueFrom(ctx, types.StringType, remote.Settings.ReserveProbes)
+		diags.Append(d...)
+		s.ReserveProbes = list
+	case !priorReserves.IsNull() && !priorReserves.IsUnknown() && len(priorReserves.Elements()) == 0:
+		// A declared `reserve_probes = []` and an omitted attribute both mean "none". The
+		// API answers null while the service inherits and [] with own locations; either
+		// way the declared form is kept, so the post-apply check passes.
+		s.ReserveProbes = priorReserves
+	default:
+		s.ReserveProbes = types.ListNull(types.StringType)
 	}
 
 	priorRoles := prior.Settings.ProbeRoles

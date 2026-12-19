@@ -13,3 +13,15 @@ resource "livck_service" "website" {
     })
   }
 }
+
+# Own locations with reserves in rank order instead of the organization's.
+resource "livck_service" "api" {
+  name       = "API"
+  check_type = "http"
+  target     = "https://api.example.com/health"
+
+  settings = {
+    assigned_probes = ["ffm", "nbg"]
+    reserve_probes  = ["hel"]
+  }
+}
