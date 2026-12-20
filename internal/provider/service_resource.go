@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
+	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -142,11 +143,12 @@ func (r *serviceResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 					"reserve_probes": schema.ListAttribute{
 						ElementType: types.StringType,
 						Optional:    true,
-						MarkdownDescription: "Reserve locations in rank order, only together with own " +
-							"`assigned_probes` and never one of them. A reserve measures only while a " +
-							"chosen location is suspended, and as the third vote of a service measured " +
-							"at exactly two locations; it is not billed. As many as your plan has " +
-							"locations. Omitted, the service has no reserves of its own.",
+						Validators:  []validator.List{listvalidator.UniqueValues(), listvalidator.ValueStringsAre(stringvalidator.LengthBetween(1, 10))},
+						MarkdownDescription: "Ranked backup locations, only with your own " +
+							"`assigned_probes` and separate from them. The first available backup replaces a missing location. " +
+							"A free backup on a separate network checks continuously for two voting networks, " +
+							"or joins a tie for four or more. Backups are free, up to your plan's location limit. " +
+							"Omit this attribute for no service-specific backups.",
 					},
 					// Optional-only (no Computed): the API echoes back the raw
 					// per-service override, so a service that merely inherits
@@ -418,9 +420,14 @@ func serviceModelFromAPI(ctx context.Context, remote *client.Service, prior *ser
 		Retries:         types.Int64Value(remote.Settings.Retries),
 	}
 
-	if remote.Settings.AssignedProbes == nil {
+	priorAssigned := prior.Settings.AssignedProbes
+	switch {
+	case len(remote.Settings.AssignedProbes) == 0 && !priorAssigned.IsNull() && !priorAssigned.IsUnknown() && len(priorAssigned.Elements()) == 0:
+		// An explicitly empty set also inherits. Keep its shape after the API normalizes it to null.
+		s.AssignedProbes = priorAssigned
+	case len(remote.Settings.AssignedProbes) == 0:
 		s.AssignedProbes = types.SetNull(types.StringType)
-	} else {
+	default:
 		set, d := types.SetValueFrom(ctx, types.StringType, remote.Settings.AssignedProbes)
 		diags.Append(d...)
 		s.AssignedProbes = set

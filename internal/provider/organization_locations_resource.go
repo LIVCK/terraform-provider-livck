@@ -73,11 +73,11 @@ func (r *organizationLocationsResource) Schema(_ context.Context, _ resource.Sch
 				ElementType: types.StringType,
 				Optional:    true,
 				Computed:    true,
-				MarkdownDescription: "Reserve locations in rank order, never one of `default_probes`. " +
-					"The first one stands in first when a location is suspended, and it measures as " +
-					"the third vote while services are measured at exactly two locations. Reserves " +
-					"are not billed; as many as your plan has locations. Omitted, the reserves stay " +
-					"as they are (for example as chosen in the console); `[]` removes them.",
+				MarkdownDescription: "Ranked backup locations, separate from `default_probes`. " +
+					"The first available backup replaces a missing location. A free backup on a separate network " +
+					"checks continuously for two voting networks, or joins a tie for four or more. " +
+					"Backups are free, up to your plan's location limit. Omit this attribute to keep the " +
+					"organization's existing backups. Set it to `[]` to remove them.",
 				Validators: []validator.List{listvalidator.UniqueValues(), listvalidator.ValueStringsAre(codes...)},
 			},
 			"default_probe_roles": schema.MapAttribute{

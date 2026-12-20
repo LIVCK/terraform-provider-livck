@@ -33,7 +33,7 @@ resource "livck_organization_locations" "this" {
 ### Optional
 
 - `default_probe_roles` (Map of String) Role per location, keyed by location code: `full` (counts for outage detection and the metrics) or `reachability` (checks and raises incidents, left out of the metrics). Locations left out are `full`; at least one must stay `full`. Omitted, the roles stay as they are; `{}` makes every location `full`.
-- `default_reserve_probes` (List of String) Reserve locations in rank order, never one of `default_probes`. The first one stands in first when a location is suspended, and it measures as the third vote while services are measured at exactly two locations. Reserves are not billed; as many as your plan has locations. Omitted, the reserves stay as they are (for example as chosen in the console); `[]` removes them.
+- `default_reserve_probes` (List of String) Ranked backup locations, separate from `default_probes`. The first available backup replaces a missing location. A free backup on a separate network checks continuously for two voting networks, or joins a tie for four or more. Backups are free, up to your plan's location limit. Omit this attribute to keep the organization's existing backups. Set it to `[]` to remove them.
 
 ### Read-Only
 

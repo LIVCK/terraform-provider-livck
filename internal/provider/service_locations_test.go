@@ -128,6 +128,17 @@ func TestServiceModelFromAPIReserves(t *testing.T) {
 		}
 	})
 
+	t.Run("an empty assignment inherits without changing its declared shape", func(t *testing.T) {
+		p := prior(types.ListNull(types.StringType))
+		p.Settings.AssignedProbes = mustSet(t, []string{}...)
+		for _, echo := range [][]string{nil, {}} {
+			m := read(t, remote(echo, nil), p)
+			if m.Settings.AssignedProbes.IsNull() || len(m.Settings.AssignedProbes.Elements()) != 0 {
+				t.Fatalf("explicit empty assignment changed to %s", m.Settings.AssignedProbes)
+			}
+		}
+	})
+
 	t.Run("an inheriting service reads back null locations", func(t *testing.T) {
 		m := read(t, remote(nil, nil), prior(types.ListNull(types.StringType)))
 		if !m.Settings.AssignedProbes.IsNull() || !m.Settings.ReserveProbes.IsNull() {

@@ -68,6 +68,12 @@ func TestAccServiceResource_locations(t *testing.T) {
 			},
 			empty,
 			{
+				Config:           testAccServiceLocationsConfig(`    assigned_probes = []`),
+				Check:            resource.TestCheckResourceAttr("livck_service.test", "settings.assigned_probes.#", "0"),
+				ConfigPlanChecks: expectEmptyPlanAfterApply(),
+			},
+			empty,
+			{
 				// Removing the attribute goes back to the organization's locations. It used
 				// to leave the own list in place and fail the post-apply check.
 				Config: testAccServiceLocationsConfig(``),
