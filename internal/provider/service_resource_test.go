@@ -18,6 +18,7 @@ func settingsPlan(roles types.Map) *settingsModel {
 		TimeoutSeconds:  types.Int64Null(),
 		Retries:         types.Int64Null(),
 		AssignedProbes:  types.SetNull(types.StringType),
+		ReserveProbes:   types.ListNull(types.StringType),
 		ProbeRoles:      roles,
 		Config:          jsontypes.NewNormalizedNull(),
 	}

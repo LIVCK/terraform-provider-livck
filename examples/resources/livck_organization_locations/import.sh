@@ -1,0 +1,1 @@
+terraform import livck_organization_locations.this organization

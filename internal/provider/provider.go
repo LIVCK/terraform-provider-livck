@@ -102,6 +102,7 @@ func (p *livckProvider) Resources(_ context.Context) []func() resource.Resource 
 		NewRecurringMaintenanceResource,
 		NewTagResource,
 		NewCustomDomainResource,
+		NewOrganizationLocationsResource,
 	}
 }
 
